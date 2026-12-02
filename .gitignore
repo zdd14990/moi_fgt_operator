@@ -1,0 +1,15 @@
+build/
+results/
+*.o
+*.mod
+*.smod
+*.a
+*.exe
+*.dll
+*.so
+*.dylib
+*.out
+*.bin
+*.map
+*.log
+.DS_Store
