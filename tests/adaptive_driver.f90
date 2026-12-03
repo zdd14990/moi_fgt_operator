@@ -58,7 +58,7 @@ program adaptive_probe
 
     do rep = 0, nrep
         call adaptive_heat(src, v, 1.0_rk, h, eps, mode, returned, u, status, q, &
-            extra_levels=n_extra)
+            extra_levels=n_extra, clamp_level=(kind == 'coarsen2d'))
         if (status /= 0) then
             print *, 'adaptive status', status
             stop 1

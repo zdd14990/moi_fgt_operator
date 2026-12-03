@@ -217,6 +217,174 @@ contains
         end do
         print '(A,I0,A,ES12.5)', 'POST_CORNER_MREFINE5,maxlev=', tree_max_level(out_c), ',err_vs_ref=', err_inf
         if (tree_max_level(out_c) < 7 .or. err_inf > 1.0e-11_rk) error stop 'mrefine5 accuracy failed'
+
+        ! 2e) UNIT_PERIODIC single-root-leaf (nlp=0) in narrow-Gaussian direct/hybrid regimes:
+        !     (i) extra_levels=2, delta=2e-4 (npwlevel=3, Step 6 jlev=0 + Step 8 klev=0 periodic images)
+        !     (ii) extra_levels=0, tiny delta=5e-9 (direct-only on root leaf without Fourier blow-up)
+        block
+            type(qtree) :: tr_r0, out_r0, tr_dp_ref, out_dp_ref
+            real(rk), allocatable :: vr0(:,:), ur0(:,:), vr_ref(:,:), ur_ref(:,:)
+            real(rk) :: v3_0(np, 1, 1)
+            real(rk), allocatable :: v3_r(:,:,:)
+            allocate(vr0(np, 1))
+            call tree_new(tr_r0, 8)
+            vr0 = 1.75_rk
+            call adaptive_heat(tr_r0, vr0, 0.5_rk, 1.0e-4_rk, 1.0e-10_rk, UNIT_PERIODIC, &
+                out_r0, ur0, stc, extra_levels=2)
+            if (stc /= ADAPTIVE_OK .or. tree_nleaves(out_r0) /= 1) &
+                error stop 'DP root extra_levels=2 const failed'
+            if (maxval(abs(ur0(:, 1) - 1.75_rk)) > 1.0e-12_rk) &
+                error stop 'DP root extra_levels=2 periodic image sum failed'
+
+            call adaptive_heat(tr_r0, vr0, 0.5_rk, 2.5e-9_rk, 1.0e-12_rk, UNIT_PERIODIC, &
+                out_r0, ur0, stc, extra_levels=0)
+            if (stc /= ADAPTIVE_OK .or. maxval(abs(ur0(:, 1) - 1.75_rk)) > 1.0e-12_rk) &
+                error stop 'DP root tiny-delta direct path failed'
+
+            call box_nodes(tr_r0, 1, xn, zn)
+            do j = 1, nq
+                do i = 1, nq
+                    vr0(i + nq*(j-1), 1) = 1.0_rk + 256.0_rk * &
+                        (xn(i)*(1.0_rk - xn(i)))**2 * (zn(j)*(1.0_rk - zn(j)))**2
+                end do
+            end do
+            call tree_uniform(tr_dp_ref, 4)
+            allocate(vr_ref(np, tr_dp_ref%nbox), v3_r(np, tr_dp_ref%nbox, 1))
+            v3_0(:, :, 1) = vr0
+            call tree_transfer(tr_r0, v3_0, tr_dp_ref, v3_r, 1)
+            vr_ref = v3_r(:, :, 1)
+            call adaptive_heat(tr_dp_ref, vr_ref, 0.5_rk, 1.0e-4_rk, 1.0e-12_rk, UNIT_PERIODIC, &
+                out_dp_ref, ur_ref, st_ref, extra_levels=1, clamp_level=.true.)
+            call adaptive_heat(tr_r0, vr0, 0.5_rk, 1.0e-4_rk, 1.0e-12_rk, UNIT_PERIODIC, &
+                out_r0, ur0, stc, extra_levels=5, clamp_level=.true.)
+            if (stc /= ADAPTIVE_OK .or. st_ref /= ADAPTIVE_OK) &
+                error stop 'DP root extra_levels=5 wave failed'
+            err_inf = 0.0_rk
+            do id = 1, out_r0%nbox
+                if (out_r0%child(1, id) /= 0) cycle
+                call box_nodes(out_r0, id, xn, zn)
+                do j = 1, nq
+                    do i = 1, nq
+                        err_inf = max(err_inf, abs(ur0(i + nq*(j-1), id) - &
+                            tree_eval_pt(out_dp_ref, ur_ref, xn(i), zn(j))))
+                    end do
+                end do
+            end do
+            print '(A,ES12.5)', 'POST_CORNER_DP_ROOT_NARROW,err=', err_inf
+            if (err_inf > 5.0e-9_rk) error stop 'DP root extra_levels=5 wave accuracy failed'
+        end block
+
+        ! 2f) Multi-scale adaptive input tree (L2 coarse wall leaves + L6 interior spot)
+        !     and large max_boxes=262144 compact PW pool test:
+        block
+            type(qtree) :: tr_ms, out_mc, out_mf
+            real(rk), allocatable :: vms(:,:), umc(:,:), umf(:,:)
+            real(rk) :: cx_b, cz_b, w_b, dl_s
+            call tree_new(tr_ms, 512)
+            id = 1
+            do while (id <= tr_ms%nbox)
+                call box_geom(tr_ms, id, cx_b, cz_b, w_b)
+                if (tr_ms%level(id) < 2 .or. (tr_ms%level(id) < 7 .and. &
+                    sqrt((cx_b - 0.52_rk)**2 + (cz_b - 0.52_rk)**2) < 0.04_rk + 0.75_rk*w_b)) then
+                    call tree_split(tr_ms, id)
+                end if
+                id = id + 1
+            end do
+            call tree_balance(tr_ms)
+            allocate(vms(np, tr_ms%nbox))
+            vms = 1.0_rk
+            dl_s = sqrt(4.0_rk * 1.0_rk * 2.5e-5_rk) ! 0.01
+            call adaptive_heat(tr_ms, vms, 1.0_rk, 2.5e-5_rk, 1.0e-12_rk, MOI_CLIP, &
+                out_mc, umc, stc, max_boxes=262144, extra_levels=1, clamp_level=.true.)
+            call adaptive_heat(tr_ms, vms, 1.0_rk, 2.5e-5_rk, 1.0e-12_rk, MOI_FULL, &
+                out_mf, umf, stf, max_boxes=262144, extra_levels=1, clamp_level=.true.)
+            if (stc /= ADAPTIVE_OK .or. stf /= ADAPTIVE_OK .or. maxval(abs(umc - umf)) > 0.0_rk) &
+                error stop 'multiscale mrefinelev / compact PW pool failed'
+            err_inf = 0.0_rk
+            do id = 1, out_mc%nbox
+                if (out_mc%child(1, id) /= 0) cycle
+                call box_nodes(out_mc, id, xn, zn)
+                do j = 1, nq
+                    do i = 1, nq
+                        err_inf = max(err_inf, abs(umc(i + nq*(j-1), id) - &
+                            (erf(zn(j) / dl_s) - erfc((1.0_rk - zn(j)) / dl_s))))
+                    end do
+                end do
+            end do
+            print '(A,I0,A,ES12.5)', 'POST_CORNER_MULTISCALE_POOL,maxlev=', &
+                tree_max_level(out_mc), ',err=', err_inf
+            if (tree_max_level(out_mc) < 7 .or. err_inf > 1.0e-10_rk) &
+                error stop 'multiscale wall refinement truncated'
+        end block
+
+        ! 2g) Root-box Fourier regime (npwlevel=0, delta > delta_c) off-center seam-hugging
+        !     tree: right seam x=1^- stays fine while left seam x=0^+ coarsens -> Step 10
+        !     MUST pass iperiod0=1 to maintain periodic 2:1 balance and 0 ULP quadrant symmetry.
+        block
+            type(qtree) :: tr_rf, out_rc, out_rf, out_dp
+            real(rk), allocatable :: vrf(:,:), urc(:,:), urf(:,:), udp(:,:)
+            real(rk) :: cx_b, cz_b, w_b, dx_p
+            integer :: stdp
+            call tree_new(tr_rf, 1024)
+            id = 1
+            do while (id <= tr_rf%nbox)
+                call box_geom(tr_rf, id, cx_b, cz_b, w_b)
+                if (tr_rf%level(id) < 2 .or. (tr_rf%level(id) < 5 .and. &
+                    cx_b > 0.80_rk .and. abs(cz_b - 0.50_rk) < 0.20_rk)) then
+                    call tree_split(tr_rf, id)
+                end if
+                id = id + 1
+            end do
+            call tree_balance(tr_rf)
+            allocate(vrf(np, tr_rf%nbox)); vrf = 0.0_rk
+            do id = 1, tr_rf%nbox
+                if (tr_rf%child(1, id) /= 0) cycle
+                call box_nodes(tr_rf, id, xn, zn)
+                do j = 1, nq
+                    do i = 1, nq
+                        dx_p = xn(i) - 0.94_rk - nint(xn(i) - 0.94_rk)
+                        vrf(i + nq*(j-1), id) = exp(-(dx_p*dx_p) / 0.0020_rk) * sin(pi * zn(j))
+                    end do
+                end do
+            end do
+            ! delta = 4*1*0.0025 = 0.01 => dcutoff = sqrt(0.01*log(1e12)) = 0.526 > 0.5 => npwlevel = 1 -> 0!
+            call adaptive_heat(tr_rf, vrf, 1.0_rk, 0.0025_rk, 1.0e-12_rk, MOI_CLIP, &
+                out_rc, urc, stc, max_boxes=65536, extra_levels=2, clamp_level=.true.)
+            call adaptive_heat(tr_rf, vrf, 1.0_rk, 0.0025_rk, 1.0e-12_rk, MOI_FULL, &
+                out_rf, urf, stf, max_boxes=65536, extra_levels=2, clamp_level=.true.)
+            call adaptive_heat(tr_rf, vrf, 1.0_rk, 0.0025_rk, 1.0e-12_rk, UNIT_PERIODIC, &
+                out_dp, udp, stdp, max_boxes=65536, extra_levels=2, clamp_level=.true.)
+            if (stc /= ADAPTIVE_OK .or. stf /= ADAPTIVE_OK .or. stdp /= ADAPTIVE_OK) &
+                error stop 'root-Fourier off-center seam 2:1 balance failed'
+            if (.not. tree_valid(out_rc, .false.) .or. .not. tree_valid(out_dp, .true.)) &
+                error stop 'root-Fourier output violated periodic 2:1 balance'
+            if (tree_nleaves(out_rc) /= tree_nleaves(out_rf) .or. maxval(abs(urc - urf)) > 0.0_rk) &
+                error stop 'root-Fourier MOI_CLIP vs MOI_FULL quadrant isomorphism broken'
+            print '(A,I0)', 'POST_CORNER_ROOTPW_SEAM_BAL,leaves=', tree_nleaves(out_rc)
+        end block
+
+        ! 2h) Unclamped capacity honesty when k == mrefinelev coincides with jlev == nlevels:
+        block
+            type(qtree) :: tr_u2, out_u2
+            real(rk), allocatable :: vu2(:,:), uu2(:,:)
+            call tree_uniform(tr_u2, 2)
+            allocate(vu2(np, tr_u2%nbox)); vu2 = 0.0_rk
+            do id = 1, tr_u2%nbox
+                if (tr_u2%child(1, id) /= 0) cycle
+                call box_nodes(tr_u2, id, xn, zn)
+                do j = 1, nq
+                    do i = 1, nq
+                        vu2(i + nq*(j-1), id) = exp(-((xn(i)-0.5_rk)**2 + (zn(j)-0.5_rk)**2) / 1.0e-5_rk) &
+                            * sin(pi * zn(j))
+                    end do
+                end do
+            end do
+            call adaptive_heat(tr_u2, vu2, 1.0_rk, 1.0e-6_rk, 1.0e-12_rk, MOI_CLIP, &
+                out_u2, uu2, stc, max_boxes=16384, extra_levels=3, clamp_level=.false.)
+            print '(A,I0)', 'POST_CORNER_UNCLAMP_WAVECAP,status=', stc
+            if (stc /= ADAPTIVE_CAPACITY) &
+                error stop 'unclamped k==mrefinelev at jlev==nlevels failed to return ADAPTIVE_CAPACITY'
+        end block
     end subroutine test_capacity_and_corners
 
     ! 3. Periodic x-wrapping, z-clamping, and seam-straddling box evaluation
