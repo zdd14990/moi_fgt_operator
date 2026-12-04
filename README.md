@@ -78,7 +78,7 @@ call adaptive_heat(src, v, d, dt, eps, MOI_CLIP, out, u, status, &
   - `MOI_CLIP (3)`：目标裁剪奇延拓热算子（推荐生产路径）；
   - `MOI_FULL (1)`：全 $2\times 2$ 域求值对照路径；
   - `UNIT_PERIODIC (4)`：$[0,1)^2$ 双周期参考路径（上下边界非零温壁）。
-- `extra_levels`（可选，默认 `1`，要求 $\ge 0$）：单步允许相对输入最深层继续加密的最大层数；`clamp_level=.true.` 时在触及层高上限处截断加密而非返回容量不足。
+- `extra_levels`（可选，默认 `1`，要求 $\ge 0$）：单步允许相对输入最深层继续加密的最大层数（底层近场跨层细化单步最多支持 6 波 `mrefinelev <= 6`）；`clamp_level=.true.` 时在触及层高上限处截断加密而非返回容量不足。
 - `max_boxes`（可选）：显式指定扩展四叉树工作区最大盒容量上限。
 - `status`：`ADAPTIVE_OK (0)` 成功；`ADAPTIVE_BAD_ARG (1)` 非法参数/非平衡输入树/非有限初值；`ADAPTIVE_CAPACITY (2)` 层高或盒容量不足；`ADAPTIVE_BAD_TREE (3)` 内部树拓扑异常。
 
